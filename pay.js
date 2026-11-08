@@ -184,6 +184,9 @@ function clearTimers() {
 
 function reset() {
   clearTimers();
+  // 弹层还开着就被重开一张单：上一份按「未确认」结掉，它那条 createOrder 会自己在
+  // await 之后因为 generation 变了而退出。
+  abortNotice();
   state.order = null;
   state.code = "";
   state.expired = false;
@@ -345,6 +348,11 @@ async function createOrder() {
     if (generation !== state.generation) return;
     state.order = result;
     remember(result);
+    // 先读完「付款前确认」再进支付页：没确认之前收款码根本不出现在屏幕上，
+    // 也就不存在"扫了一张没读过的码"。倒计时在确认之后才启动，不会有人
+    // 对着一个读不到的页面白耗秒数（服务端 expiresAt 是绝对时间，不受这里影响）。
+    const confirmed = await openPaymentNotice(result);
+    if (!confirmed || generation !== state.generation) return;
     showOrder(result);
     poll(generation);
   } catch (error) {
@@ -371,6 +379,129 @@ function showOrder(order) {
   loadQr();
   showStage("pay");
   startTimer(order);
+}
+
+/* ---------- 付款前确认：小数点那一段必须读到才能进支付页 ---------- */
+
+/**
+ * 建单成功后、进支付页之前弹出的「付款前确认」。
+ *
+ * 为什么必须弹：自动对账按整数分**精确**匹配（`pay/index.ts` 的
+ * `.eq("amount_cents", amountCents)`），买家把 ￥20.13 付成 ￥20.00，就没有任何一张
+ * 订单能认领这笔到账，结论正好是「付了钱不出码」。所以小数点这一行必须在他扫码之前读到。
+ *
+ * 尾数怎么来的（决定文案口径）：`pickUnusedAmount` 从 ORDER_TAIL_MIN 往上遍历，
+ * 返回第一个没被占用的尾数 —— 是**按订单顺序**分配的最小空闲档，不是随机数。
+ * 所以这里说「按订单顺序多加的」，不说「随机」，也不写死「一毛」（实际是 .10～.99）。
+ *
+ * 为什么排在建单之后：尾数是服务端分配的，点「生成支付码」之前页面不知道金额，
+ * 提前弹只能说含糊话；现在弹层里摆的是本单真实金额，买家照抄即可，不需要自己加。
+ *
+ * 倒数 NOTICE_SECONDS 秒期间不给任何关闭路径：点遮罩不关、ESC 不关、按钮 disabled，
+ * 只有「我已知晓」把流程推进到原来的支付页。
+ */
+const NOTICE_SECONDS = 3;
+const notice = { timer: null, resolve: null, onKeydown: null };
+
+function setNoticeReady(ready) {
+  const box = $("#pay-notice");
+  const confirmButton = $("#notice-confirm");
+  box.dataset.ready = ready ? "true" : "false";
+  confirmButton.disabled = !ready;
+  for (const hint of box.querySelectorAll("[data-notice-wait]")) hint.hidden = ready;
+  for (const hint of box.querySelectorAll("[data-notice-ready]")) hint.hidden = !ready;
+}
+
+function stopNoticeCountdown() {
+  if (notice.timer) clearInterval(notice.timer);
+  notice.timer = null;
+}
+
+/** 结账：收起弹层、摘掉键盘钩子、把 Promise 结掉，避免多次弹层叠出多个监听。 */
+function settleNotice(confirmed) {
+  const box = $("#pay-notice");
+  stopNoticeCountdown();
+  box.hidden = true;
+  box.removeAttribute("data-ready");
+  if (notice.onKeydown) {
+    document.removeEventListener("keydown", notice.onKeydown, true);
+    notice.onKeydown = null;
+  }
+  document.body.style.removeProperty("overflow");
+  const release = notice.resolve;
+  notice.resolve = null;
+  if (release) release(confirmed);
+}
+
+/**
+ * 弹出确认，Promise 在买家点「我已知晓」时 resolve(true)。
+ *
+ * 只有生成支付码这一条路会调它；刷新恢复（recall）不弹 —— 那一单他刚刚已经确认过，
+ * 再拦一道只会把一个正在扫码的人打断。
+ */
+function openPaymentNotice(order) {
+  return new Promise((resolve) => {
+    const box = $("#pay-notice");
+    const confirmButton = $("#notice-confirm");
+    if (!box || !confirmButton) { resolve(true); return; }
+
+    // 同时只允许存在一份弹层：上一份还开着就先按未确认结掉。
+    if (notice.resolve) settleNotice(false);
+    notice.resolve = resolve;
+
+    // 金额拆成「元 / 小数」两段：小数用另一档颜色放大，逼视线落在小数点上。
+    const text = yuan(Number(order.amountCents));
+    const dot = text.lastIndexOf(".");
+    $("[data-notice-yuan]").textContent = text.slice(0, dot);
+    $("[data-notice-tail]").textContent = text.slice(dot);
+    // 「只付整数那一版」的金额：拿它跟真实金额摆在一起对比 —— ￥20.00 不发货、￥20.13 才发货，
+    // 比解释尾数怎么分配有效得多。
+    $("[data-notice-round]").textContent = `${text.slice(0, dot)}.00`;
+
+    // 时长单点定义：CSS 的进度条读这个变量，改 NOTICE_SECONDS 不会出现两边不同步。
+    box.style.setProperty("--notice-sec", `${NOTICE_SECONDS}s`);
+    $("#notice-count").textContent = String(NOTICE_SECONDS);
+    setNoticeReady(false);
+    box.hidden = false;
+    document.body.style.overflow = "hidden";
+    const card = box.querySelector(".notice__card");
+    if (card) card.focus();
+
+    let left = NOTICE_SECONDS;
+    notice.timer = setInterval(() => {
+      left -= 1;
+      const label = $("#notice-count");
+      if (label) label.textContent = String(Math.max(0, left));
+      if (left <= 0) {
+        stopNoticeCountdown();
+        setNoticeReady(true);
+        confirmButton.focus();
+      }
+    }, 1000);
+
+    // 倒数期间连 ESC 也不给关：这条路径存在的意义就是「必须读完」。
+    // 焦点锁在卡片里，Tab 摸不到被遮住的取货凭证表单。
+    notice.onKeydown = (event) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); return; }
+      if (event.key !== "Tab" || !card) return;
+      const focusable = [card, ...card.querySelectorAll("button:not([disabled]), [href], [tabindex]:not([tabindex='-1'])")]
+        .filter((node) => !node.hidden && node.offsetParent !== null);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === card)) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault(); first.focus();
+      }
+    };
+    document.addEventListener("keydown", notice.onKeydown, true);
+  });
+}
+
+/** 关掉弹层并作废这次等待（买家改套餐 / 重新生成 / 订单超时都用得到）。 */
+function abortNotice() {
+  if (notice.resolve) settleNotice(false);
 }
 
 async function poll(generation) {
@@ -427,6 +558,8 @@ function backToSetup() {
 document.querySelectorAll("[data-plan]").forEach((button) => button.addEventListener("click", () => { if (!state.locked) setPlan(button.dataset.plan); }));
 document.querySelectorAll("[data-method]").forEach((button) => button.addEventListener("click", () => { if (!state.locked) setMethod(button.dataset.method); }));
 $("#order-form").addEventListener("submit", (event) => { event.preventDefault(); createOrder(); });
+// 「我已知晓」：倒数结束前按钮是 disabled，这里再挡一次，防止有人用脚本把 disabled 摘掉后抢跑。
+$("#notice-confirm").addEventListener("click", () => { if (!$("#notice-confirm").disabled) settleNotice(true); });
 $("#restart").addEventListener("click", backToSetup);
 $("#retry").addEventListener("click", backToSetup);
 $("#copy-code").addEventListener("click", async () => {

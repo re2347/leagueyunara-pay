@@ -646,6 +646,50 @@ html[data-theme="dark"] .toast.is-error { background: #8e352d; }
 .confirm:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
 .result-panel { display: grid; gap: 11px; padding: 17px 18px; border: 1px solid var(--line); border-radius: 15px; background: var(--surface); }
 
+/* ------------------------------------------------------------------ 付款前确认弹层 */
+/* 与其它弹层同一套材质：实底卡片 + 1px 描边 + --dialog-shadow，不用玻璃/毛玻璃。
+   层级必须高于 .toast(80)、.sider(30)、.scrim(29)，否则深色下 toast 会压在弹层上。 */
+.notice { position: fixed; z-index: 90; inset: 0; display: grid; place-items: center; padding: 18px; background: var(--backdrop); }
+.notice[hidden] { display: none; }
+.notice__card { display: grid; gap: 14px; width: min(520px, 100%); max-height: calc(100dvh - 36px); overflow-y: auto; padding: 20px 22px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); box-shadow: var(--dialog-shadow); animation: notice-in .28s var(--ease-spring) both; }
+@keyframes notice-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
+
+.notice__head { display: flex; align-items: center; gap: 12px; }
+.notice__icon { flex: 0 0 auto; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: var(--tint-warning); color: var(--warning); font: 700 15px var(--mono); box-shadow: 0 0 0 5px var(--tint-warning); }
+.notice__title { margin-top: 2px; font-family: var(--display); font-size: 17px; font-weight: 650; letter-spacing: -.02em; }
+
+.notice__amount { padding: 13px 15px; border: 1px dashed var(--accent-line); border-radius: 13px; background: var(--accent-soft); color: var(--accent-text); font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 22px; font-weight: 700; letter-spacing: -.02em; text-align: center; }
+/* 小数那一段单独放大加粗：整块金额里只有它在喊"看清楚我"。 */
+.notice__amount b { font-size: 34px; font-weight: 700; color: var(--danger-text); letter-spacing: -.01em; }
+html[data-theme="dark"] .notice__amount b { color: var(--danger); }
+/* 一句话说清「只付整数不发货」：警告色整块顶出来，不跟别的信息挤在一起。 */
+.notice__warn { margin-top: -4px; padding: 11px 12px; border: 1px solid var(--border-danger); border-radius: 11px; background: var(--tint-danger); color: var(--danger-text); font-size: 13.5px; font-weight: 600; line-height: 1.5; text-align: center; }
+.notice__warn b { font-weight: 750; }
+.notice__plain { margin-top: -6px; color: var(--muted); font-size: 11.5px; line-height: 1.7; text-align: center; }
+
+.notice__foot { display: grid; gap: 10px; justify-items: stretch; padding-top: 12px; border-top: 1px solid var(--row-line); }
+.notice__hint { display: flex; align-items: center; justify-content: center; gap: 4px; color: var(--faint); font-size: 11.5px; line-height: 1.6; text-align: center; }
+.notice__hint b { color: var(--accent-text); font: 700 13px var(--mono); font-variant-numeric: tabular-nums; }
+.notice__hint.is-ready { color: var(--success); font-weight: 650; }
+.notice[data-ready="true"] .notice__hint b { color: var(--success); }
+/* 倒数期间按钮按着：禁用态用中性灰而不是 --accent-soft，避免"看着能点"。 */
+.notice__ok { position: relative; overflow: hidden; }
+.notice__ok:disabled { background: var(--surface-sunk); color: var(--faint); box-shadow: inset 0 0 0 1px var(--line-strong); opacity: 1; }
+/* 倒数进度压在按钮里：禁用时长条走完，视觉上就是"再等一会儿"。
+   时长与 pay.js 的 NOTICE_SECONDS 由 --notice-sec 单点定义，改一处两边同步。 */
+.notice__ok::after { content: ""; position: absolute; inset: 0 auto 0 0; width: 100%; background: var(--accent-line); transform-origin: left center; animation: notice-count var(--notice-sec, 3s) linear both; }
+.notice[data-ready="true"] .notice__ok::after { display: none; }
+@keyframes notice-count { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+
+@media (max-width: 520px) {
+  .notice { padding: 12px; align-items: end; }
+  .notice__card { padding: 16px; border-radius: 15px; gap: 12px; }
+  .notice__amount { font-size: 24px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  /* 倒数条是 3s 进度提示，不是装饰：reduced-motion 下动画被上面压成 0.01ms，
+     进度条会瞬间消失，所以改成按 data-ready 显式落终态。 */
+  .notice__ok::after { animation: none; transform: scaleX(1); }
 }

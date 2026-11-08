@@ -79,7 +79,7 @@
                     <div>
                       <p class="eyebrow">PAYMENT</p>
                       <h2 class="intro-title" id="intro-title">一张码绑一台设备，付款后立即出码</h2>
-                      <p class="intro-copy">密钥版授权按天计费，不绑账号、不绑手机。付款金额带一枚随机尾数，到账后系统自动核验并当场发码，全程无需人工确认。</p>
+                      <p class="intro-copy">密钥版授权按天计费，不绑账号、不绑手机。付款金额带一枚按订单顺序分配的尾数，到账后系统自动核验并当场发码，全程无需人工确认。</p>
                       <p class="contact-line">软件获取方式：加 Q 群 <b>712178830</b> 或添加微信 <b>Re2347</b></p>
                       <p class="contact-line">安装包下载：<a href="https://wwboj.lanzouc.com/b01euq54ah" target="_blank" rel="noopener noreferrer">蓝奏云</a> 提取码 <b>c1le</b></p>
                     </div>
@@ -424,6 +424,34 @@
 
     <div class="scrim" id="scrim"></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <!-- 生成支付码之后的付款前确认（pay.js 的 notice 流程）。
+         金额的小数尾数是自动对账的唯一凭据，所以这里强制买家读完再进支付页：
+         倒数 3 秒「我已知晓」才可用，期间没有关闭路径（点遮罩、ESC 都不关），
+         确认之后才 showStage("pay")。样式在 pay.css 的「付款前确认弹层」一节。 -->
+    <div class="notice" id="pay-notice" role="dialog" aria-modal="true" aria-labelledby="notice-title" hidden>
+      <div class="notice__card" tabindex="-1">
+        <div class="notice__head">
+          <span class="notice__icon" aria-hidden="true">!</span>
+          <div>
+            <p class="eyebrow">BEFORE YOU PAY</p>
+            <h2 class="notice__title" id="notice-title">付款请照抄这个金额</h2>
+          </div>
+        </div>
+        <!-- 金额拆两段：整数部分压小、小数部分放大标色，视线必须先落在小数点上。
+             两段都由 pay.js 写入，所以标记里不留一份会过期的假金额。 -->
+        <p class="notice__amount">￥<span data-notice-yuan>0</span><b data-notice-tail>.00</b></p>
+        <!-- 只说两句：一句是"别只付整数"，一句是"只付整数就不发货"。
+             拿他自己的金额做对比（￥20 不发货 / ￥20.13 才发货），比解释对账机制有效。 -->
+        <p class="notice__warn">只付 ￥<span data-notice-round>0.00</span> <b>不会发货</b></p>
+        <p class="notice__plain">小数点后面那两位必须一起付；多付、少付同样对不上账。</p>
+        <div class="notice__foot">
+          <p class="notice__hint" data-notice-wait aria-live="polite">请仔细读完以上内容，<b id="notice-count">3</b> 秒后可确认</p>
+          <p class="notice__hint is-ready" data-notice-ready hidden>点「我已知晓」进入扫码支付</p>
+          <button class="button button-primary button-lg notice__ok" type="button" id="notice-confirm" disabled>我已知晓</button>
+        </div>
+      </div>
+    </div>
 
     <!-- 三个业务脚本以 module 方式加载：module 的顶层作用域天然隔离，
          它们各自那份 const state / $ / toast 不会互相覆盖，脚本本身一行都不用改。
