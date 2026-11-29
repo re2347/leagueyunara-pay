@@ -51,6 +51,10 @@ const state = {
   method: "alipay",
   order: null,
   code: "",
+  referralCode: "",
+  // 推荐规则由 /v1/orders/stock 带回来（服务端是唯一真值）：null = 还没读到 / 服务端没这一段
+  // （老版本函数），此时整块隐藏，绝不按页面里写死的清单去提示人。
+  referral: null,
   generation: 0,
   pollTimer: null,
   tickTimer: null,
@@ -95,6 +99,7 @@ function setPlan(plan) {
     const on = button.dataset.plan === state.plan;
     button.setAttribute("aria-checked", String(on));
   }
+  syncReferralField();
   renderStock();
 }
 
@@ -167,6 +172,7 @@ async function loadStock() {
     if (!result || typeof result.stock !== "object" || result.stock === null) { setServiceState(false); return; }
     state.stockLevels = result.stock;
     applyPrices(result.prices);
+    applyReferralConfig(result.referral);
     setServiceState(true);
     renderStock();
   } catch {
@@ -174,6 +180,122 @@ async function loadStock() {
     setServiceState(false);
   }
 }
+
+/**
+ * 服务端说推荐功能开没开、哪些套餐有奖励。读不到（老函数 / 接口没带这段）就整块隐藏输入框，
+ * 于是这一屏与从前一模一样 —— 不会出现"页面先有了框、后端还不认"的半截状态。
+ */
+/**
+ * 推荐码那一栏只在「功能开着 + 当前套餐达标」时露出。
+ * 切成 7 天卡时它自己收起来，比留一个填了也用不上的框更清楚 ——
+ * 值仍留在 DOM 里，切回月卡会原样回来。
+ */
+function syncReferralField() {
+  const field = $("#referral-field");
+  if (!field) return;
+  field.hidden = !state.referral || !referralPlanQualifies(Number(state.plan));
+}
+
+function applyReferralConfig(config) {
+  const enabled = Boolean(config && config.enabled);
+  const plans = config && Array.isArray(config.qualifyingPlanDays)
+    ? config.qualifyingPlanDays.map(Number).filter(Number.isFinite)
+    : [];
+  state.referral = enabled && plans.length
+    ? { qualifyingPlanDays: plans, rewardDays: Number(config.rewardDays) || 0 }
+    : null;
+  syncReferralField();
+  if (!state.referral) {
+    const input = $("#referral");
+    if (input) input.value = "";
+    return;
+  }
+  showReferralHint(defaultReferralHint(), false);
+}
+
+function referralPlanQualifies(planDays) {
+  if (!state.referral) return false;
+  return state.referral.qualifyingPlanDays.includes(planDays);
+}
+
+/** 「30 天月卡」这种说法只在这里拼一次：改档位时不会出现文案与判据分叉。 */
+function referralPlanLabel() {
+  if (!state.referral) return "指定套餐";
+  return `${state.referral.qualifyingPlanDays.join(" / ")} 天`;
+}
+
+/* ---------- 推荐码被拒的弹窗 ---------- */
+
+/**
+ * 校验不过时不生成支付页，但必须把话说清楚并且给一条继续往下走的路：
+ * 换套餐 / 换个码 / 直接清掉继续买。少了"清除"这一项，一个填错的码能把人彻底卡在页面上。
+ */
+const referralDialog = { resolve: null, onKeydown: null };
+
+function closeReferralDialog() {
+  const box = $("#referral-dialog");
+  if (box) box.hidden = true;
+  if (referralDialog.onKeydown) {
+    document.removeEventListener("keydown", referralDialog.onKeydown, true);
+    referralDialog.onKeydown = null;
+  }
+  document.body.style.removeProperty("overflow");
+  referralDialog.resolve = null;
+}
+
+function openReferralDialog(message, kind) {
+  const box = $("#referral-dialog");
+  const text = $("#referral-dialog-message");
+  if (!box || !text) {
+    // 弹窗节点不在（比如被旧缓存的 HTML 挡住）就退回 inline 提示，不能让拒绝变成静默失败。
+    showReferralHint(message, true);
+    toast(message);
+    return;
+  }
+  if (referralDialog.resolve) closeReferralDialog();
+  text.textContent = message;
+  const clearButton = $("#referral-dialog-clear");
+  const switchButton = $("#referral-dialog-switch");
+  const qualifying = state.referral ? state.referral.qualifyingPlanDays[0] : null;
+  if (switchButton) {
+    const show = kind === "plan" && qualifying !== null;
+    switchButton.hidden = !show;
+    // 标签跟着后台配置的档位走：哪天把奖励扩到周卡，这里也不会还写着"换成 30 天月卡"。
+    if (show) switchButton.textContent = `换成 ${referralPlanLabel()}套餐`;
+  }
+  if (clearButton) clearButton.hidden = false;
+  box.hidden = false;
+  document.body.style.overflow = "hidden";
+  const card = box.querySelector(".notice__card");
+  if (card) card.focus();
+
+  referralDialog.onKeydown = (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeReferralDialog();
+      $("#referral")?.focus();
+    }
+  };
+  document.addEventListener("keydown", referralDialog.onKeydown, true);
+}
+
+$("#referral-dialog-close")?.addEventListener("click", () => {
+  closeReferralDialog();
+  $("#referral")?.focus();
+});
+$("#referral-dialog-clear")?.addEventListener("click", () => {
+  const input = $("#referral");
+  if (input) input.value = "";
+  closeReferralDialog();
+  showReferralHint("已清除推荐码，可以继续下单。", false);
+  createOrder();
+});
+$("#referral-dialog-switch")?.addEventListener("click", () => {
+  const target = state.referral ? state.referral.qualifyingPlanDays[0] : null;
+  closeReferralDialog();
+  if (target !== null) setPlan(target);
+  $("#referral")?.focus();
+});
 
 function clearTimers() {
   if (state.pollTimer) clearTimeout(state.pollTimer);
@@ -189,9 +311,40 @@ function reset() {
   abortNotice();
   state.order = null;
   state.code = "";
+  state.referralCode = "";
+  showDeliveryReferral("");
   state.expired = false;
   state.generation += 1;
   forget();
+  // 回到下单态就把输入框下面那行提示复位：上一单被拒的红字不该跟着下一单走。
+  if (state.referral) showReferralHint(defaultReferralHint(), false);
+}
+
+/**
+ * 出码页上的「你的推荐码」。服务端在发卡时就把这张卡的推荐码密封带回来了，
+ * 这里只负责显示/隐藏 —— 读不到（功能未开启、或这条线没这段数据）就整块收起，
+ * 不显示"暂无推荐码"这种让人以为出问题的话。
+ */
+function showDeliveryReferral(code) {
+  const plate = $("#delivery-referral");
+  const hint = $("#delivery-referral-hint");
+  const value = $("#delivery-referral-code");
+  if (!plate || !value) return;
+  if (!code) {
+    plate.hidden = true;
+    if (hint) hint.hidden = true;
+    return;
+  }
+  value.textContent = code;
+  plate.hidden = false;
+  if (hint) {
+    // 天数按服务端当前配置说：后台把奖励改成 5 天，这句话立刻跟着变，不会留个过期的"7 天"。
+    const days = state.referral && state.referral.rewardDays ? state.referral.rewardDays : 0;
+    hint.textContent = days
+      ? `这串是你的推荐码：朋友买 ${referralPlanLabel()}月卡时填上，付款成功后你这张卡自动多 ${days} 天。`
+      : "这串是你的推荐码：朋友下单时填上，付款成功后你这张卡的到期时间会自动往后延。";
+    hint.hidden = false;
+  }
 }
 
 /* ---------- 会话恢复：刷新后必须还能取回买家扫的那张码 ---------- */
@@ -307,12 +460,13 @@ function readForm() {
   const contact = $("#contact").value.trim();
   const password = $("#password").value;
   const confirm = $("#password2").value;
+  const referral = referralPlanQualifies(Number(state.plan)) ? ($("#referral")?.value || "").trim() : "";
   const email = /^[^\s@,;:]+@[^\s@,;:]+\.[^\s@,;:]{2,}$/.test(contact) && contact.length <= 200;
   const phone = /^1[3-9]\d{9}$/.test(contact.replace(/[^\d]/g, "").replace(/^86/, ""));
   if (!email && !phone) return { error: "请填写可用的邮箱或 11 位手机号" };
   if (password.length < 4 || password.length > 64) return { error: "查询密码需要 4–64 位" };
   if (password !== confirm) return { error: "两次输入的查询密码不一致" };
-  return { contact, password };
+  return { contact, password, referral };
 }
 
 async function createOrder() {
@@ -325,6 +479,12 @@ async function createOrder() {
     toast(values.error);
     return;
   }
+  // 本地先挡一道「套餐不对」：这条判据服务端也会查，但页面此刻已经知道买家选的是哪一档，
+  // 没必要为了说一句"只有月卡有奖励"跑一次跨境请求再弹窗。
+  if (values.referral && !referralPlanQualifies(Number(state.plan))) {
+    openReferralDialog(`推荐码只适用于 ${referralPlanLabel()}，你现在选的是 ${state.plan} 天。`, "plan");
+    return;
+  }
   hint.classList.remove("is-error");
   hint.textContent = "正在分配订单金额尾数…";
   reset();
@@ -334,10 +494,32 @@ async function createOrder() {
     const response = await request("/v1/orders", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ planDays: Number(state.plan), paymentMethod: state.method, contact: values.contact, queryPassword: values.password }),
+      body: JSON.stringify({
+        planDays: Number(state.plan),
+        paymentMethod: state.method,
+        contact: values.contact,
+        queryPassword: values.password,
+        // 空串就不发这个字段：服务端把"没填"当成完全不走推荐逻辑，
+        // 都发空串会让这一单白跑一遍归因查询。
+        ...(values.referral ? { referralCode: values.referral } : {}),
+      }),
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
+      // 推荐码被拒：服务端已经明确不建单，弹窗把原因摊开，并把光标送回那个框。
+      // 这不是"订单服务繁忙"那一类，绝不能混在那句模糊提示里让人反复改手机号。
+      if (result?.error?.code === "REFERRAL_REJECTED") {
+        if (generation === state.generation) {
+          lock(false);
+          openReferralDialog(
+            result.error.message || "推荐码无效，请更换或清除后重试。",
+            // 当前这档不支持推荐（多半是页面开着时后台改了达标套餐）：把"换成月卡"那颗按钮显出来，
+            // 否则只给一句"不支持"，买家还得自己回去找是哪一档才行。
+            referralPlanQualifies(Number(state.plan)) ? "server" : "plan",
+          );
+        }
+        return;
+      }
       // 429 是限流、503 是尾数池被占满，两者都跟买家填的内容无关，
       // 再让他「检查联系方式与密码」只会诱导人反复改本来正确的东西。
       const later = response.status === 429 || response.status === 503;
@@ -348,6 +530,9 @@ async function createOrder() {
     if (generation !== state.generation) return;
     state.order = result;
     remember(result);
+    // 归因结论当场说给买家听：填错了要让他知道（否则他以为朋友已经拿到奖励），
+    // 但这句话必须同时说清"不影响你这单"，不然一个错码能把人吓得不付钱。
+    showReferralResult(result.referral);
     // 先读完「付款前确认」再进支付页：没确认之前收款码根本不出现在屏幕上，
     // 也就不存在"扫了一张没读过的码"。倒计时在确认之后才启动，不会有人
     // 对着一个读不到的页面白耗秒数（服务端 expiresAt 是绝对时间，不受这里影响）。
@@ -379,6 +564,36 @@ function showOrder(order) {
   loadQr();
   showStage("pay");
   startTimer(order);
+}
+
+/**
+ * 归因结论。服务端只回三态，页面只说三句话：
+ *   attached —— 已记下（奖励要等对方首次激活才判定，所以这里不说"已到账"）；
+ *   invalid  —— 码不对，但单照建；
+ *   ignored  —— 服务端此刻在读不到的状态（限流/故障），干脆不提，别把人绕进去。
+ */
+/** 输入框下面那行小字（也是弹窗缺失时的退路）。 */
+function showReferralHint(message, isError) {
+  const el = $("#referral-hint");
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle("is-error", Boolean(isError));
+}
+
+function defaultReferralHint() {
+  const days = state.referral && state.referral.rewardDays ? state.referral.rewardDays : 0;
+  return days
+    ? `填朋友的推荐码，他的授权会多 ${days} 天；不影响你要付的金额。`
+    : "填朋友的推荐码，他的授权时长会增加；不影响你要付的金额。";
+}
+
+/** 建单成功后的确认：此时服务端已收下归因，但还没到账，所以只能说"已记下"。 */
+function showReferralResult(referral) {
+  if (referral === "attached") {
+    showReferralHint("推荐码已生效，付款完成后对方的授权时长会自动增加。", false);
+    return;
+  }
+  showReferralHint(defaultReferralHint(), false);
 }
 
 /* ---------- 付款前确认：小数点那一段必须读到才能进支付页 ---------- */
@@ -516,6 +731,9 @@ async function poll(generation) {
       clearTimers();
       state.code = result.code;
       $("#delivery-code").textContent = result.code;
+      // 出码页同时显示他自己的推荐码：这是买家第一次、也最可能唯一一次看到它。
+      state.referralCode = result.referralCode || "";
+      showDeliveryReferral(state.referralCode);
       forget();
       showStage("done");
       return;
@@ -571,13 +789,29 @@ $("#copy-code").addEventListener("click", async () => {
     toast("请长按激活码手动复制");
   }
 });
+$("#copy-referral")?.addEventListener("click", async () => {
+  if (!state.referralCode) return;
+  try {
+    await navigator.clipboard.writeText(state.referralCode);
+    toast("推荐码已复制");
+  } catch {
+    toast("请长按推荐码手动复制");
+  }
+});
 $("#qr-image").addEventListener("load", () => { $("#qr-image").hidden = false; });
 $("#qr-image").addEventListener("error", () => {
   $("#qr-image").hidden = true;
   $("#qr-fallback").hidden = false;
 });
 
-setPlan(new URLSearchParams(window.location.search).get("plan") || "7");
+const params = new URLSearchParams(window.location.search);
+setPlan(params.get("plan") || "7");
+// 分享链接带 ?ref=R-XXXX-XXXX：买家多半是手机上是别人发的链接，预填这一步能省掉手输
+// （手输 11 个字符的错误率不低，而填错就直接没有奖励）。形状不符就留着空，让人自己改。
+const referralParam = (params.get("ref") || "").trim();
+if (/^R[-_]?[A-HJ-NP-Z2-9]{8}$/i.test(referralParam) && $("#referral")) {
+  $("#referral").value = referralParam;
+}
 setMethod("alipay");
 loadStock();
 // 尾数池只有 90 格且 2 分钟回收一次，档位会变得很快；但已经在付款的人不需要再看库存。

@@ -47,7 +47,15 @@ async function request(path, init) {
 }
 
 const statusLabels = { pending: "待支付", processing: "核验支付中", paid: "已支付", delivered: "已领取", expired: "已过期" };
-const state = { orders: [], revealed: new Map(), credential: "" };
+/** 推荐结论只在已揭示的那一单上出现（列表接口刻意不做逐行奖励查询，避免 N+1）。 */
+/* 奖励在付款成功那一刻就结算，成交之后只剩三种结局：已加、待补、没加。
+   天数由服务端带回，页面不按 7 天写死——后台改奖励天数时这里立刻对齐。 */
+const referralLabels = {
+  pending: (days) => `奖励待发放${days ? ` · ${days} 天` : ""} · 服务端稍后自动补上`,
+  granted: (days) => `已给推荐人加 ${days || 0} 天`,
+  denied: () => "推荐奖励未发放 · 推荐人那张卡当前无法再延长",
+};
+const state = { orders: [], revealed: new Map(), referral: new Map(), credential: "" };
 
 const $ = (selector) => document.querySelector(selector);
 let toastTimer;
@@ -84,6 +92,7 @@ async function queryOrders() {
   }
   state.credential = credential;
   state.revealed.clear();
+  state.referral.clear();
   results.innerHTML = '<p class="empty">正在查询…</p>';
   try {
     const response = await request("/v1/orders/query", {
@@ -132,8 +141,31 @@ function render(matchedBy) {
         <div><dt>订单号</dt><dd class="mono">${id}</dd></div>
       </dl>
       ${action}
+      ${referralSection(order)}
     </article>`;
   }).join("");
+}
+
+/**
+ * 「我的推荐码」这一块只在揭示成功之后出现。推荐码在**发卡那一刻**（付款到账）就派生好了，
+ * 不用等买家去软件里激活，所以这里通常一揭示就有值；拿不到值只可能是站主没开推荐码，
+ * 文案要照这个说，别再叫人"激活后再回来查"。
+ */
+function referralSection(order) {
+  const info = state.referral.get(order.orderId);
+  if (!info) {
+    return order.referralAttached ? '<p class="hint">本单已填写推荐码 · 取回激活码后可看到结算结果</p>' : "";
+  }
+  const codeLine = info.referralCode
+    ? `<div class="referral-code"><span class="mono">${escapeHtml(info.referralCode)}</span>`
+      + `<button class="button button-quiet" type="button" data-copy-referral>复制</button></div>`
+    : `<p class="empty">本站当前没开启推荐码，所以这张卡没有自己的推荐码。</p>`;
+  const label = info.referral && referralLabels[info.referral.state];
+  const resultLine = label ? `<p class="hint">${escapeHtml(label(info.referral.days))}</p>` : "";
+  return `<div class="referral-block">
+    <p class="hint"><b>我的推荐码</b> · 发给朋友，他买 30 天月卡时填上并付款成功，你这张卡的到期时间会当场往后延</p>
+    ${codeLine}${resultLine}
+  </div>`;
 }
 
 async function revealOrder(orderId, password) {
@@ -150,6 +182,7 @@ async function revealOrder(orderId, password) {
       return;
     }
     state.revealed.set(orderId, result.code);
+    state.referral.set(orderId, { referralCode: result.referralCode || null, referral: result.referral || null });
     render("contact");
     try {
       await navigator.clipboard.writeText(result.code);
@@ -167,6 +200,15 @@ async function revealOrder(orderId, password) {
 $("#query-form").addEventListener("submit", (event) => { event.preventDefault(); queryOrders(); });
 
 $("#results").addEventListener("click", (event) => {
+  const copyButton = event.target.closest("[data-copy-referral]");
+  if (copyButton) {
+    const code = (copyButton.closest(".referral-code")?.querySelector(".mono")?.textContent || "").trim();
+    if (!code) return;
+    navigator.clipboard.writeText(code)
+      .then(() => toast("推荐码已复制"))
+      .catch(() => toast("请长按推荐码手动复制"));
+    return;
+  }
   const button = event.target.closest("[data-reveal]");
   if (!button) return;
   const input = document.querySelector(`[data-input="${CSS.escape(button.dataset.reveal)}"]`);

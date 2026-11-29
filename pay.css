@@ -414,6 +414,11 @@ input:disabled, input[readonly] { background: var(--surface-soft); color: var(--
 .code-plate__value { min-width: 0; color: var(--accent-text); font: 650 16px var(--mono); letter-spacing: .06em; overflow-wrap: anywhere; user-select: all; }
 .code-plate .button { flex: 0 0 auto; }
 
+/* 出码页的推荐码：与激活码同一块版面但刻意压低一级（11 字符的短码不是凭据，
+   也不该让人误以为要把它输进客户端）。 */
+.code-plate--referral { margin-top: 8px; padding: 11px 14px; border-style: dashed; background: var(--surface-soft); }
+.code-plate--referral .code-plate__value { color: var(--ink); font-size: 14px; }
+
 .done-head { display: grid; justify-items: center; gap: 10px; text-align: center; padding: 8px 0 4px; }
 .done-check { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 50%; background: var(--tint-success); color: var(--success); font-size: 22px; box-shadow: 0 0 0 6px rgba(87, 196, 143, .10); }
 .done-check--warn { background: var(--tint-warning); color: var(--warning); box-shadow: 0 0 0 6px rgba(224, 171, 85, .12); }
@@ -626,6 +631,15 @@ html[data-theme="dark"] .toast.is-error { background: #8e352d; }
 .reveal .button, .reveal button:not([class]) { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: var(--r-control); background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 650; line-height: 1; }
 .reveal button:not([class]):hover { border-color: var(--accent); color: var(--ink); background: var(--surface-soft); }
 .reveal-code { padding: 14px 12px; border: 1px solid var(--accent-line); border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); font: 650 14px/1.5 var(--mono); letter-spacing: .04em; text-align: center; user-select: all; overflow-wrap: anywhere; }
+
+/* 查订单页揭示后追加的「我的推荐码」（query.js 生成的类名）。
+   与激活码同一族外观但低一级：短码不是凭据，也不该看着像要输进客户端的东西。 */
+.referral-block { display: grid; gap: 8px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.referral-code { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 12px; border: 1px dashed var(--accent-line); border-radius: 12px; background: var(--surface-soft); }
+.referral-code .mono { min-width: 0; color: var(--ink); font: 650 14px/1.4 var(--mono); letter-spacing: .05em; user-select: all; overflow-wrap: anywhere; }
+.referral-code .button { flex: 0 0 auto; min-height: 30px; }
+/* 拒绝弹窗的三个出口竖着排：手机上一行塞三个按钮必然窄到看不清字。 */
+.referral-dialog__actions { display: grid; gap: 9px; }
 
 /* ------------------------------------------------------------------ 解绑（unbind.js 生成的类名） */
 .field label { color: var(--muted); font-size: 12px; font-weight: 600; }

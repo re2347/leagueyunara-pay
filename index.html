@@ -142,6 +142,17 @@
                           </label>
                         </div>
                         <p class="hint" id="form-hint">密码只存不可逆哈希，忘记只能凭付款记录联系售后重置。</p>
+                        <!--
+                          推荐码：只对 30 天月卡生效，校验不过就**不生成支付页**（弹窗说原因）。
+                          整块由 pay.js 在服务端说"功能没开"时隐藏 —— 开关状态取自 /v1/orders/stock，
+                          页面不自己写死"哪些档有奖励"，否则管理台改了达标套餐，这里还在按旧清单骗人。
+                        -->
+                        <label class="field" id="referral-field" hidden>
+                          <span>推荐码<em class="hint">选填 · 仅 30 天月卡</em></span>
+                          <input id="referral" type="text" autocomplete="off" autocapitalize="characters"
+                                 spellcheck="false" maxlength="24" placeholder="形如 R-7KQ2-M9XZ，没有就留空" />
+                          <p class="hint" id="referral-hint">填朋友的推荐码，他的授权时长会多出几天；不影响你要付的金额。</p>
+                        </label>
                         <button class="button button-primary button-lg button-block" type="submit" id="create-order">生成支付码</button>
                       </form>
                     </div>
@@ -195,6 +206,16 @@
                       <span class="code-plate__value" id="delivery-code">--------</span>
                       <button class="button button-quiet" type="button" id="copy-code">复制激活码</button>
                     </div>
+                    <!--
+                      购买之后立刻显示一次自己的推荐码：出码页是买家注意力最高的时刻，
+                      错过这里就要等他主动回查订单才能看到。服务端在发卡时已派生好，
+                      读不到（功能未开启）时整块隐藏，不留空位。
+                    -->
+                    <div class="code-plate code-plate--referral" id="delivery-referral" hidden>
+                      <span class="code-plate__value" id="delivery-referral-code">--------</span>
+                      <button class="button button-quiet" type="button" id="copy-referral">复制推荐码</button>
+                    </div>
+                    <p class="hint" id="delivery-referral-hint" hidden>这串是你的推荐码，发给朋友即可。</p>
                     <ol class="next-steps">
                       <li><span>01</span><span>打开客户端授权窗口，把激活码粘进去，点<b>激活</b>。</span></li>
                       <li><span>02</span><span>这台设备会成为<b>唯一</b>绑定设备；同一天内换机需要走自助解绑。</span></li>
@@ -449,6 +470,28 @@
           <p class="notice__hint" data-notice-wait aria-live="polite">请仔细读完以上内容，<b id="notice-count">3</b> 秒后可确认</p>
           <p class="notice__hint is-ready" data-notice-ready hidden>点「我已知晓」进入扫码支付</p>
           <button class="button button-primary button-lg notice__ok" type="button" id="notice-confirm" disabled>我已知晓</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 推荐码没通过时的拦截弹层（pay.js 的 referralDialog）。
+         校验不过就不建单，所以这里必须给出三条出路：清掉码接着买、换成有奖励的套餐、回去改码。
+         只说"无效"而不给出口，等于把填错一个字符的人整单卡死。 -->
+    <div class="notice" id="referral-dialog" role="dialog" aria-modal="true" aria-labelledby="referral-dialog-title" hidden>
+      <div class="notice__card" tabindex="-1">
+        <div class="notice__head">
+          <span class="notice__icon" aria-hidden="true">!</span>
+          <div>
+            <p class="eyebrow">REFERRAL CODE</p>
+            <h2 class="notice__title" id="referral-dialog-title">推荐码没通过</h2>
+          </div>
+        </div>
+        <p class="notice__warn" id="referral-dialog-message" aria-live="polite"></p>
+        <p class="notice__plain">这一单还没生成，没有产生任何应付金额。</p>
+        <div class="referral-dialog__actions">
+          <button class="button button-primary button-lg" type="button" id="referral-dialog-clear">清除推荐码，继续买</button>
+          <button class="button button-quiet button-lg" type="button" id="referral-dialog-switch" hidden>换成 30 天月卡</button>
+          <button class="button button-quiet button-lg" type="button" id="referral-dialog-close">返回改一下</button>
         </div>
       </div>
     </div>
